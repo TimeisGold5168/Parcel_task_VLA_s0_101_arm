@@ -1,0 +1,2 @@
+NVIDIA GPU, 6 GB, driver 580.159.03
+2.11.0+cu130 13.0
