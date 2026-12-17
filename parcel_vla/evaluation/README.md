@@ -1,33 +1,52 @@
-# evaluation (phase 03)
+# evaluation (benchmark)
 
-This folder holds the offline tests. They use held-out demos, not the
-robot. Every model change passed an offline test before a robot run.
+This folder holds the LIBERO benchmark tools and some helper scripts.
+The model comparison of the parcel task uses robot runs (phase 03).
 
 | File | Purpose |
 |---|---|
-| `offline_eval_b.py` | Tests 1-3 of the dataset B models |
-| `offline_eval.py` | Tests of the dataset A1 models; the model list and loaders that other scripts use |
-| `box_fit_test.py` | Does a model plan the grasp pose of its own demos? |
+| `libero_speed_eval.py` | LIBERO speed test: action chunks against B-spline, with the `lerobot-eval` protocol |
+| `watch_libero.py` | Watch one LIBERO episode in a window (both cameras) |
+| `queue_libero_speed.sh`, `queue_libero_gaps.sh`, `queue_libero_e0002.sh` | The LIBERO runs of the write-up, with no operator |
 | `inspect_heap.py` | One recorded heap: videos, marks, schedule and demo quality |
 | `home_scan.py` | Episodes that start or end away from the home pose |
+| `offline_eval.py`, `offline_eval_b.py`, `box_fit_test.py` | Model loaders and grasp finders that other scripts use (`finetuning/`) |
 
-## The three tests
+## LIBERO
 
-| Test | Question | Better |
-|---|---|---|
-| 1. Action error | Mean error of the 5 arm joints over the next 1 s (deg) | lower |
-| 2. Flip decision | Does the model flip the parcels with the label up? (99 episodes) | higher |
-| 3. Image swap | Do the predictions follow swapped camera images? | higher |
+1. Make the environment: a copy of the `lerobot` env with LIBERO (see
+   the README, "Standard Benchmark: LIBERO").
+2. Set the rendering backend:
+
+   ```bash
+   export MUJOCO_GL=egl
+   ```
+
+3. Run the speed test (4 suites x 10 tasks x 10 episodes for each
+   speed):
+
+   ```bash
+   python -m parcel_vla.evaluation.libero_speed_eval \
+     --policy lerobot/smolvla_libero --name smolvla --speeds 1 1.5 2
+   ```
+
+4. For the planning-delay test, add `--latency 0.2`. For another seed,
+   add `--seed 2000`.
+5. Watch one episode:
+
+   ```bash
+   python -m parcel_vla.evaluation.watch_libero --suite libero_spatial \
+     --task-id 0
+   ```
+
+The runner writes one row for each episode to
+`outputs/libero/speed_eval/episodes.csv`, and a summary with 95 %
+Wilson intervals to `summary.csv`. A second start skips the episodes
+that are done. The results are in
+[`docs/writeup.md`](../../docs/writeup.md#standard-benchmark-libero).
+
+## Helpers
 
 ```bash
-python -m parcel_vla.evaluation.offline_eval_b
-python -m parcel_vla.evaluation.offline_eval_b --models smolvla_b diffusion_b
 python -m parcel_vla.evaluation.home_scan ~/.cache/huggingface/lerobot/Low101/parcel-sort-b
 ```
-
-The results go to `runs/offline_eval_b/`. My results are in
-[`results/offline_eval_b/`](../../results/offline_eval_b).
-
-Lesson: the offline ranking is not the robot ranking. SmolVLA had the
-lowest error (1.91°), but Diffusion-BSP needed the least help on the
-robot.
