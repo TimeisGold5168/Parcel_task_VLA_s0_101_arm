@@ -9,6 +9,10 @@
 // B-spline: scipy BSpline(knots = cummax(col 0), ctrl = rows[:-(k+1)],
 // k, extrapolate=False), evaluated with de Boor.
 //
+// Safety: a failed seqlock read keeps the last good input (counted in
+// input_misses). Run or Direct with no Python heartbeat for watchdog_s
+// holds the arm (watchdog_trips). The process quits if its parent dies.
+//
 // Bus (only with --port; without it the loop runs dry, no I/O):
 // Goal_Position (42) sync write each tick, Present_Position (56) sync
 // read every --read-every ticks, published as the arm state.
@@ -299,7 +303,9 @@ int main(int argc, char** argv) {
     }
   }
   const int dim = kDim;
-  ShmIn in;
+  ShmIn in{}, fresh;  // in: last good input; mode 0 = hold until a read
+  const pid_t parent = getppid();
+  bool tripped = false;
   Seg cur, old;
   double last[kMaxDim];
   bool have_last = false;
@@ -314,8 +320,19 @@ int main(int argc, char** argv) {
 
   while (true) {
     const double t_tick = now_s();
-    if (!read_input(shm, &in)) in.mode = kHold;
-    if (in.mode == kQuit) break;
+    // a failed read keeps the last good input: a hold here would clear
+    // have_last, and the next command would skip the step clamp
+    if (read_input(shm, &fresh)) {
+      in = fresh;
+    } else {
+      shm->out.input_misses += 1;
+    }
+    if (in.mode == kQuit || getppid() != parent) break;
+    const bool stale = in.mode != kHold && in.watchdog_s > 0 &&
+                       t_tick - in.heartbeat > in.watchdog_s;
+    if (stale && !tripped) shm->out.watchdog_trips += 1;
+    tripped = stale;
+    const int mode = stale ? kHold : static_cast<int>(in.mode);
 
     double bus_ms = 0, read_ms = 0;
     if (port && tick % read_every == 0) {
@@ -337,7 +354,7 @@ int main(int argc, char** argv) {
 
     double target[kMaxDim];
     bool have_target = false;
-    if (in.mode == kRun && in.seg.seg_id >= 0) {
+    if (mode == kRun && in.seg.seg_id >= 0) {
       if (in.seg.seg_id != seg_id) {
         seg_id = in.seg.seg_id;
         cur = to_seg(in.seg);
@@ -363,11 +380,13 @@ int main(int argc, char** argv) {
         }
       }
       have_target = true;
-    } else if (in.mode == kDirect) {
+    } else if (mode == kDirect) {
       std::memcpy(target, in.direct, sizeof(double) * dim);
       have_target = true;
-    } else {
-      have_last = false;  // hold: the next run starts from its curve
+    } else if (!stale) {
+      // a hold from Python: the next run starts from its curve. A
+      // watchdog hold keeps have_last, so the run resumes with the clamp
+      have_last = false;
     }
 
     if (have_target) {

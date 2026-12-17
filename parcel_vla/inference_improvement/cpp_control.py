@@ -10,6 +10,11 @@ The GIL of the Python process then cannot delay a control tick.
   ctl.set_segment(params, start, now0, t0, t1, seg_id, old, fade)
   ctl.last_cmd(); ctl.state(); ctl.ticks(); ctl.stop()
 
+Watchdog: each write and beat() sets a heartbeat. In Run or Direct with
+no heartbeat for watchdog_s (default 0.3 s), bsp_ctl holds the arm; the
+executor control thread beats every 50 ms. ctl.counters() gives the
+seqlock read misses and the watchdog holds.
+
 CppExecutorMixin puts this under a run_bsp Executor (--control cpp in
 run_bsp_parcel.py). Build: make -C parcel_vla/inference_improvement/ctl
 """
@@ -34,11 +39,14 @@ LOG_COLS = 4 + MAX_DIM  # tick start, period, bus write, bus read, cmd
 SEG = ["seg_id", "rows", "dim", "start", "now0", "t0", "t1",
        ("knots", MAX_ROWS), ("ctrl", MAX_ROWS * MAX_DIM)]
 IN = ["seq", "mode", "t_start", "fps", "speed", "max_step", "degree",
-      "fade_on", "fade_t0", "fade_t1", ("direct", MAX_DIM),
-      ("seg", SEG), ("old", SEG)]
+      "fade_on", "fade_t0", "fade_t1", "heartbeat", "watchdog_s",
+      ("direct", MAX_DIM), ("seg", SEG), ("old", SEG)]
 OUT = ["seq", "alive", "pid", "n_ticks", "read_errors", "state_time",
-       "cmd_time", "cmd_seg", ("state", MAX_DIM), ("last_cmd", MAX_DIM)]
+       "cmd_time", "cmd_seg", "input_misses", "watchdog_trips",
+       ("state", MAX_DIM), ("last_cmd", MAX_DIM)]
 HOLD, RUN, DIRECT, QUIT = 0, 1, 2, 3
+# no heartbeat for this long in Run or Direct: bsp_ctl holds the arm
+WATCHDOG_S = 0.3
 
 
 def _offsets(fields, base=0):
@@ -110,6 +118,16 @@ class CppControl:
         self.a[s] += 1
         fn()
         self.a[s] += 1
+        self.beat()
+
+    def beat(self):
+        """Heartbeat for the bsp_ctl watchdog (one float64 store)."""
+        self.a[IN_OFF["heartbeat"][0]] = time.perf_counter()
+
+    def counters(self):
+        """Seqlock read misses and watchdog holds of bsp_ctl."""
+        return {k: int(self._out(k))
+                for k in ("input_misses", "watchdog_trips", "read_errors")}
 
     def _read_out(self, names):
         s = OUT_OFF["seq"][0]
@@ -123,8 +141,10 @@ class CppControl:
         return None
 
     # -- control
-    def start_run(self, t_start, fps, speed, max_step, degree):
+    def start_run(self, t_start, fps, speed, max_step, degree,
+                  watchdog_s=WATCHDOG_S):
         def fn():
+            self._in("watchdog_s", watchdog_s)
             self._in("t_start", t_start)
             self._in("fps", fps)
             self._in("speed", speed)
@@ -250,6 +270,7 @@ class CppExecutorMixin:
         self.cpp.start_run(self.t_start, self.fps, a.speed, a.max_step,
                            self.degree)
         while self.running:
+            self.cpp.beat()
             time.sleep(0.05)
         self.cpp.hold()
         self.last_cmd = self.cpp.last_cmd()
