@@ -119,13 +119,13 @@ The names in brackets are the SmolVLA camera inputs. The same 6 GB GPU
 trains the models and runs the robot, one job at a time.
 
 <p>
-  <img src="figures/camera_layout.png" width="72%" alt="Camera layout">
-  <img src="figures/wrist_camera_mount.jpeg" width="18%" alt="Wrist camera one joint back">
+  <img src="figures/camera_views.jpg" width="60%" alt="The top, wrist and side camera views">
+  <img src="figures/wrist_camera_mount.jpeg" width="24%" alt="Wrist camera one joint back">
 </p>
 
-*Left: the camera layout of the first parcel plan. Right: the wrist
-camera sits one joint back, so the 180° label flip does not hit the
-table.*
+*Left: what the three cameras see, in one frame of a robot run. Right:
+the wrist camera sits one joint back, so the 180° label flip does not
+hit the table.*
 
 ---
 
