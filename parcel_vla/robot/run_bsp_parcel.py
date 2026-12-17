@@ -15,14 +15,27 @@ thread, wall-clock curve time) with the parcel setup:
   the DAgger corrections (smolvla_bsp_parcel_b_dagger_15k).
 - --model smolvla_bsp_b_dgt: the same, with the idle home tail of each
   correction cut (smolvla_bsp_parcel_b_dagger_trim_15k).
+- --model smolvla_bsp_b_sk3d: trained on the skill texts of
+  parcel-sort-b-sk3d (smolvla_bsp_parcel_b_sk3d_30k); needs --skill.
 - --policy-path <folder>: run this checkpoint folder (for example a
   model from the Hub) with the settings of --model.
+- --skill box|bag|top: start with this skill text (texts of
+  --skill-split); keys 1/2/3 (box/bag/top) change the text of the next
+  plans. The preview and ep<n>_cams.mp4 show the skill; the key times
+  go to ep<n>_skills.csv.
 
 Per episode: press Enter or Right arrow to start, and again when the
 parcel is off the table (or the episode ends at --duration). These two
 keys work with any window in focus (global listener). The robot goes
 back to its pose at launch. Then, in the terminal, type s (success) or
 f (fail) and, for a fail, the phase: p (push), f (flip), e (exit).
+
+--continuous: one long episode for many parcels. Enter or Right arrow
+starts it once; the robot does not stop between parcels. Enter, Right
+arrow or Ctrl+C stops it (no time limit unless --duration). Then the
+robot goes home and you type the number of parcels sorted and failed
+(runs/results_bsp_parcel_cont.csv). No ep<n>_front.mp4 (the top frames
+would fill the RAM); ep<n>_cams.mp4 is still written.
 
 Results: runs/results_bsp_parcel.csv (one row per episode, with
 the --level and log-only fields of eval_parcel.sh). Per episode in
@@ -38,6 +51,7 @@ Usage:
 import argparse
 import contextlib
 import csv
+import enum
 import json
 import os
 import sys
@@ -53,6 +67,7 @@ import torch
 from parcel_vla import paths
 from parcel_vla.inference_improvement import cpp_control
 from parcel_vla.inference_improvement import fast_denoise
+from parcel_vla.robot import rollout_mixed as rm
 from parcel_vla.robot import run_bsp as rb
 from parcel_vla.robot.rollout_mixed import fast_prepare, start_preview
 from parcel_vla.training.train_mixed import patch_diffusion
@@ -76,8 +91,13 @@ RUNS = {"diffusion_bsp": ("diffusion_bsp_parcel_40k", "Diffusion-BSP"),
         "smolvla_bsp_b_dg": ("smolvla_bsp_parcel_b_dagger_15k",
                              "SmolVLA-BSP (dataset B + DAgger 1)"),
         "smolvla_bsp_b_dgt": ("smolvla_bsp_parcel_b_dagger_trim_15k",
-                              "SmolVLA-BSP (B + DAgger 1, tails cut)")}
+                              "SmolVLA-BSP (B + DAgger 1, tails cut)"),
+        "smolvla_bsp_b_sk3d": ("smolvla_bsp_parcel_b_sk3d_30k",
+                               "SmolVLA-BSP (B, skill texts)")}
+SPLIT = Path(__file__).parents[1] / "skill_texts/splits/skill3d_split.json"
+SKILL_KEYS = {"1": "box", "2": "bag", "3": "top"}
 RESULTS = paths.RUNS / "results_bsp_parcel.csv"
+RESULTS_CONT = paths.RUNS / "results_bsp_parcel_cont.csv"
 WRIST = paths.WRIST_CAM
 SIDE = paths.SIDE_CAM
 CAMS = ("top", "wrist", "side")
@@ -133,23 +153,78 @@ def make_robot():
     return robot
 
 
+class Phase(enum.Enum):
+    """Episode phases; the global keys act only in WAIT and RUN."""
+
+    WAIT = "wait for start"
+    RUN = "run"
+    HOME = "go home"
+    REVIEW = "result questions"
+    SAVE = "save"
+
+
+class DropFrames(list):
+    """A frame list that keeps nothing."""
+
+    def append(self, item):
+        pass
+
+
 class ParcelExecutor(rb.Executor):
     """run_bsp Executor with the parcel cameras and a global done key.
 
     Right arrow or Enter ends the episode with any window in focus (the
     preview window can hold the focus). Enter in the terminal also works.
+    With skill texts (texts), keys 1/2/3 set the text of the next plans.
     """
 
     key_done = False
     running = False
+    texts = None
+    skills = []
+    phase = Phase.WAIT
+
+    @property
+    def frames(self):
+        return self._frames
+
+    @frames.setter
+    def frames(self, value):
+        # a continuous run is long: its top frames would fill the RAM
+        self._frames = DropFrames() if self.args.continuous else value
 
     def start_keys(self):
         def on_key(name):
+            # in HOME / REVIEW the terminal answers (digits, Enter) must
+            # not end an episode or change the skill
+            if self.phase not in (Phase.WAIT, Phase.RUN):
+                return
             if name in ("right", "enter"):
                 self.key_done = True
+            elif name in SKILL_KEYS and self.texts:
+                self.set_skill(SKILL_KEYS[name])
 
-        self.listener = create_key_listener(
-            on_key, controls_help="Right arrow / Enter = start / done")
+        help_text = "Right arrow / Enter = start / done"
+        if self.texts:
+            help_text += "; 1 box, 2 bag, 3 top"
+        self.listener = create_key_listener(on_key,
+                                            controls_help=help_text)
+
+    def set_skill(self, name):
+        rm.LIVE.set(name, self.texts[name])
+        rb.TASK = self.texts[name]
+        print(f"[skill] {name}", flush=True)
+        if self.running:
+            t = time.perf_counter() - self.t_start
+            self.skills.append((round(t, 2), name))
+
+    def new_episode(self, skill):
+        """The one reset point of an episode: phase, done key, skill."""
+        self.phase = Phase.WAIT
+        self.key_done = False
+        self.skills = []
+        if self.texts and skill:
+            self.set_skill(skill)
 
     def wait_start(self, prompt):
         """Wait for Enter in the terminal or Right arrow / Enter anywhere."""
@@ -223,7 +298,11 @@ class EpisodeVideo(threading.Thread):
                 canvas[y:y + self.small_h, self.big_w:] = self._frame(
                     name, self.small_w, self.small_h)
             t = time.perf_counter() - t0
-            cv2.putText(canvas, f"{self.caption}  {t:5.1f} s",
+            text = f"{self.caption}  {t:5.1f} s"
+            skill = rm.LIVE.skill
+            if skill:
+                text += f"  [{skill}]"
+            cv2.putText(canvas, text,
                         (10, self.h - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
                         (255, 255, 0), 2)
             vw.write(cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR))
@@ -264,13 +343,35 @@ def ask(prompt, choices):
     return res
 
 
+def ask_count(prompt):
+    flush_stdin()
+    res = ""
+    while not res.isdigit():
+        res = input(prompt).strip()
+    return int(res)
+
+
+def append_row(path, row):
+    new = not path.exists()
+    with open(path, "a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(row))
+        if new:
+            w.writeheader()
+        w.writerow(row)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", choices=list(RUNS), default="diffusion_bsp")
     ap.add_argument("--level", choices=["easy", "medium", "hard"],
                     required=True)
     ap.add_argument("--episodes", type=int, default=3)
-    ap.add_argument("--duration", type=float, default=90.0)
+    ap.add_argument("--duration", type=float, default=None,
+                    help="episode time limit in s (default 90; "
+                    "--continuous: no limit)")
+    ap.add_argument("--continuous", action="store_true",
+                    help="one episode for many parcels, no stop between "
+                    "them")
     ap.add_argument("--speed", type=float, default=1.0)
     ap.add_argument("--hz", type=float, default=50.0)
     ap.add_argument("--replan-frac", type=float, default=0.5)
@@ -300,6 +401,11 @@ def main():
     ap.add_argument("--policy-path", default=None,
                     help="checkpoint folder to run with the settings of "
                     "--model (default: the --model run in TRAIN_DIR)")
+    ap.add_argument("--skill", choices=sorted(SKILL_KEYS.values()),
+                    default=None,
+                    help="start skill text; keys 1/2/3 change it")
+    ap.add_argument("--skill-split", default=str(SPLIT),
+                    help="split file of make_skill3.py with the texts")
     ap.add_argument("--debug", action="store_true")
     ap.add_argument("--no-preview", action="store_true")
     ap.add_argument("--no-video", action="store_true",
@@ -308,6 +414,13 @@ def main():
         ap.add_argument(f"--{f}", default="", help="log only")
     ap.add_argument("--label", default="mixed", help="log only")
     args = ap.parse_args()
+    if args.model.endswith("_sk3d") and not args.skill:
+        raise SystemExit(f"--model {args.model} needs --skill box|bag|top")
+    if args.duration is None:
+        args.duration = float("inf") if args.continuous else 90.0
+    if args.continuous:
+        args.episodes = 1
+        rb.DONE_TEXT = "you want to stop (or Ctrl+C)"
 
     ckpt, name = RUNS[args.model]
     policy_dir = rb.TRAIN / ckpt / "checkpoints/last/pretrained_model"
@@ -348,6 +461,11 @@ def main():
             raise SystemExit(f"--trt: no engines for {args.model}")
         trt_plan.enable(policy, args.model, args.trt)
         settings += f"; trt {args.trt}"
+    texts = None
+    if args.skill:
+        texts = json.loads(Path(args.skill_split).read_text())["texts"]
+        os.environ["LIVE_SKILL"] = "1"  # skill on the preview
+        settings += f"; skill {args.skill}"
     pre, post = make_pre_post_processors(cfg,
                                          pretrained_path=str(policy_dir))
 
@@ -366,6 +484,9 @@ def main():
         settings += "; control cpp"
     ex = cls(robot, policy, pre, post, keys, args, meta["degree"])
     ex.cpp = ctl
+    if texts:
+        ex.texts = texts
+        ex.set_skill(args.skill)
     ex.start_keys()
     if ctl is not None:
         t = time.perf_counter()
@@ -386,37 +507,79 @@ def main():
     stamp = time.strftime("%Y%m%d_%H%M%S")
     run = f"{args.model}_parcel_{args.level}_{stamp}"
     out = paths.RUNS / "bsp" / run
-    new = not RESULTS.exists()
-    print(f"{name} ({ckpt}/last, {settings}) level={args.level} -> {out}")
+    results = RESULTS_CONT if args.continuous else RESULTS
+    ck = args.policy_path or f"{ckpt}/last"
+    print(f"{name} ({ck}, {settings}) level={args.level} -> {out}")
     try:
         for ep in range(args.episodes):
-            ex.wait_start(f"\n[{args.level}] episode {ep + 1}/"
-                          f"{args.episodes}: robot at home, parcel ready? "
-                          "Enter or Right arrow to start ")
+            what = ("continuous run" if args.continuous
+                    else f"episode {ep + 1}/{args.episodes}")
+            ex.new_episode(args.skill)
+            ex.wait_start(f"\n[{args.level}] {what}: robot at home, "
+                          "parcel ready? Enter or Right arrow to start ")
             video = None
             if not args.no_video:
                 video = EpisodeVideo(
                     robot.cameras, out / f"ep{ep}_cams.mp4",
                     f"{name} x{args.speed:g} {args.level} ep{ep}")
                 video.start()
-            done_s = ex.episode()
+            ex.skills = [(0.0, rm.LIVE.skill)] if texts else []
+            ex.phase = Phase.RUN
+            t_ep = time.perf_counter()
+            try:
+                done_s = ex.episode()
+            except KeyboardInterrupt:
+                # stop the control thread; then home as after Enter
+                ex.running = False
+                time.sleep(0.1)
+                done_s = None
+            run_s = time.perf_counter() - t_ep
+            ex.phase = Phase.HOME
             ex.key_done = False
             if video is not None:
                 video.stop()
             go_to(ex, home)
-            res = ask("result: s = success, f = fail: ", ("s", "f"))
-            phase = ""
-            if res == "f":
-                phase = {"p": "push", "f": "flip", "e": "exit"}[ask(
-                    "failed in: p = push, f = flip, e = exit: ",
-                    ("p", "f", "e"))]
+            ex.phase = Phase.REVIEW
+            if args.continuous:
+                n_ok = ask_count("parcels sorted: ")
+                n_fail = ask_count("parcels failed: ")
+            else:
+                res = ask("result: s = success, f = fail: ", ("s", "f"))
+                phase = ""
+                if res == "f":
+                    phase = {"p": "push", "f": "flip", "e": "exit"}[ask(
+                        "failed in: p = push, f = flip, e = exit: ",
+                        ("p", "f", "e"))]
+            ex.phase = Phase.SAVE
             lat = 1000 * float(np.mean(ex.latency)) if ex.latency else 0
             rb.save_episode(ex, out, f"ep{ep}")
+            if ex.skills:
+                with open(out / f"ep{ep}_skills.csv", "w") as f:
+                    f.write("t_s,skill\n")
+                    f.writelines(f"{t},{s}\n" for t, s in ex.skills)
             if ctl is not None:
                 np.save(out / f"ep{ep}_cpp_ticks.npy", ex.cpp_ticks)
+                print(f"bsp_ctl (whole run): {ctl.counters()}")
+            if args.continuous:
+                minutes = run_s / 60
+                row = {"time": time.strftime("%F_%T"),
+                       "model": args.model, "checkpoint": ck,
+                       "settings": settings, "level": args.level,
+                       "minutes": round(minutes, 1), "sorted": n_ok,
+                       "failed": n_fail,
+                       "per_min": round(n_ok / max(minutes, 1e-6), 2),
+                       "plan_ms": round(lat), "segments": ex.n_segments,
+                       "skill_changes": max(len(ex.skills) - 1, 0),
+                       "where": args.where, "label": args.label,
+                       "note": args.note, "run": run}
+                append_row(results, row)
+                print(f"saved: {n_ok} sorted, {n_fail} failed in "
+                      f"{row['minutes']} min ({row['per_min']}/min) "
+                      f"plan={row['plan_ms']}ms segments={ex.n_segments}")
+                continue
             row = {"time": time.strftime("%F_%T"),
                    "model": args.model,
-                   "checkpoint": f"{ckpt}/last",
+                   "checkpoint": ck,
                    "settings": settings,
                    "level": args.level, "episode": ep,
                    "success": int(res == "s"), "fail_phase": phase,
@@ -426,12 +589,7 @@ def main():
                    "parcels": args.parcels, "kind": args.parcel,
                    "where": args.where, "label": args.label,
                    "note": args.note, "run": run}
-            with open(RESULTS, "a", newline="") as f:
-                w = csv.DictWriter(f, fieldnames=list(row))
-                if new:
-                    w.writeheader()
-                    new = False
-                w.writerow(row)
+            append_row(results, row)
             print(f"saved: success={row['success']} {phase} "
                   f"done={row['done_s']}s plan={row['plan_ms']}ms "
                   f"segments={ex.n_segments}")
@@ -441,9 +599,9 @@ def main():
             ctl.stop()
             robot.bus.port_handler.openPort()
         robot.disconnect()
-    if RESULTS.exists():
-        print(f"\n{RESULTS}:")
-        print(RESULTS.read_text())
+    if results.exists():
+        print(f"\n{results}:")
+        print(results.read_text())
 
 
 if __name__ == "__main__":

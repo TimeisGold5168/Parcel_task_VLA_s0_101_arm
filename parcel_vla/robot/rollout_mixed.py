@@ -31,6 +31,7 @@ PLANNER_LOG (CSV of the planner calls).
 
 import collections
 import os
+import threading
 import time
 
 import cv2
@@ -44,7 +45,37 @@ from parcel_vla.training.train_mixed import patch_diffusion
 SKILLS = {"1": ("box", "pick the box and place it in the flip zone"),
           "2": ("bag", "pick the bag and place it in the flip zone"),
           "3": ("top", "pick the top box off the stack")}
-LIVE = {"skill": "", "task": None}
+
+
+class SkillState:
+    """The live skill and its task text ("" / None = the start text).
+
+    Keys, the planner thread and the robot loop use it at the same time;
+    the lock keeps the skill and its text a pair.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._skill, self._task = "", None
+
+    def set(self, skill, task):
+        with self._lock:
+            self._skill, self._task = skill, task
+
+    def get(self):
+        with self._lock:
+            return self._skill, self._task
+
+    @property
+    def skill(self):
+        return self.get()[0]
+
+    @property
+    def task(self):
+        return self.get()[1]
+
+
+LIVE = SkillState()
 
 
 def fast_prepare(observation, device, task=None, robot_type=None):
@@ -299,7 +330,7 @@ def patch_live_skill(own_listener, log_path=None):
     from lerobot.utils import keyboard_input as ki
 
     def get(self):
-        return LIVE["task"] or self.__dict__["_task_cfg"]
+        return LIVE.task or self.__dict__["_task_cfg"]
 
     def put(self, value):
         self.__dict__["_task_cfg"] = value
@@ -309,15 +340,16 @@ def patch_live_skill(own_listener, log_path=None):
 
     def on_key(name):
         if name == "0":
-            LIVE.update(skill="", task=None)
+            LIVE.set("", None)
         elif name in SKILLS:
-            LIVE["skill"], LIVE["task"] = SKILLS[name]
+            LIVE.set(*SKILLS[name])
         else:
             return False
-        print(f"[skill] {LIVE['skill'] or 'start text'}", flush=True)
+        skill = LIVE.skill
+        print(f"[skill] {skill or 'start text'}", flush=True)
         if log_path:
             with open(log_path, "a") as f:
-                f.write(f"{time.time():.3f},{LIVE['skill'] or 'start'}\n")
+                f.write(f"{time.time():.3f},{skill or 'start'}\n")
         return True
 
     help_text = ", ".join(f"{k} {s}" for k, (s, _) in SKILLS.items()) \
@@ -344,10 +376,10 @@ def patch_planner(drive, probes, log_path):
 
     def set_skill(name):
         key = next(k for k, (s, _) in SKILLS.items() if s == name)
-        LIVE["skill"], LIVE["task"] = SKILLS[key]
+        LIVE.set(*SKILLS[key])
 
     planner = LivePlanner(probes, log_path, drive, set_skill,
-                          lambda: LIVE["skill"] or start)
+                          lambda: LIVE.skill or start)
     make = context.make_robot_from_config
 
     def make_with_planner(cfg):
@@ -403,7 +435,7 @@ def start_preview(robot, label=None):
             cv2.putText(canvas, text, (10, self.h - 20),
                         cv2.FONT_HERSHEY_SIMPLEX, 1.2, colour, 3)
             if os.environ.get("LIVE_SKILL", "0") != "0":
-                cv2.putText(canvas, f"skill: {LIVE['skill'] or 'start'}",
+                cv2.putText(canvas, f"skill: {LIVE.skill or 'start'}",
                             (10, self.h - 70), cv2.FONT_HERSHEY_SIMPLEX,
                             1.6, (0, 200, 255), 4)
             return canvas
