@@ -19,10 +19,12 @@ Scores for each group of frames:
           against the noise floor (same text, other seed)
   grip    mean of the highest predicted gripper value in the 1 s
           (a box grasp opens wider than a bag grasp)
+B-spline models: only the frames inside the predicted segment count.
 """
 
 import argparse
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -92,24 +94,30 @@ def run(spec, ds, act, frames, texts, batch_size):
 
 
 def score(frames, preds, gt, texts):
+    # B-spline predictions are NaN after the end of their segment
+    warnings.filterwarnings("ignore", "Mean of empty slice")
+    warnings.filterwarnings("ignore", "All-NaN slice encountered")
     rows = []
-    err = {k: np.abs(preds[k][..., :5] - gt[..., :5]).mean((1, 2))
+    err = {k: np.nanmean(np.abs(preds[k][..., :5] - gt[..., :5]), (1, 2))
            for k in texts}
     for (group, phase), sub in list(frames.groupby(["group", "phase"])) + \
             [((g, "all"), s) for g, s in frames.groupby("group")]:
         m = frames.index.isin(sub.index)
         right = GROUPS[group]
-        best = np.argmin(np.stack([err[k][m] for k in texts]), 0)
+        errs = np.stack([err[k][m] for k in texts])
+        best = np.argmin(np.nan_to_num(errs, nan=np.inf), 0)
         r = {"group": group, "phase": phase, "frames": int(m.sum()),
              "wins": float(np.mean(np.array(list(texts))[best] == right))}
         base = preds[right][m][..., :5]
-        r["noise"] = float(np.abs(preds["noise"][m][..., :5] - base).mean())
+        r["noise"] = float(np.nanmean(np.abs(preds["noise"][m][..., :5]
+                                             - base)))
         for k in texts:
-            r[f"err_{k}"] = float(err[k][m].mean())
-            r[f"grip_{k}"] = float(preds[k][m][..., 5].max(1).mean())
+            r[f"err_{k}"] = float(np.nanmean(err[k][m]))
+            r[f"grip_{k}"] = float(np.nanmean(
+                np.nanmax(preds[k][m][..., 5], 1)))
             if k != right:
                 r[f"shift_{k}"] = float(
-                    np.abs(preds[k][m][..., :5] - base).mean())
+                    np.nanmean(np.abs(preds[k][m][..., :5] - base)))
         rows.append(r)
     return pd.DataFrame(rows).sort_values(["group", "phase"])
 

@@ -34,3 +34,21 @@ TOP_CAM = os.environ.get("TOP_CAM", "")
 def dataset_id(name):
     """Hub id of a dataset name, for example parcel-sort-b."""
     return name if "/" in name else f"{HF_USER}/{name}"
+
+
+def dataset_root(name):
+    """Local LeRobot folder of a dataset name or Hub id (= LOW / name
+    for the parcel datasets). A Hub dataset that LeRobot downloaded
+    without a root is in its hub cache: the newest snapshot."""
+    root = HF_LEROBOT_HOME / dataset_id(name)
+    if root.exists():
+        return root
+    org, _, ds = dataset_id(name).partition("/")
+    snaps = sorted((HF_LEROBOT_HOME / "hub" / f"datasets--{org}--{ds}"
+                    / "snapshots").glob("*"), key=lambda p: p.stat().st_mtime)
+    return snaps[-1] if snaps else root
+
+
+def dataset_tag(name):
+    """Dataset name for file names: lerobot/libero -> lerobot_libero."""
+    return name.replace("/", "_")

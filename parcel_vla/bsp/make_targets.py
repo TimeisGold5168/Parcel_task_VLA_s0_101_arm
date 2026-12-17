@@ -3,14 +3,18 @@
 Usage:
   python -m parcel_vla.bsp.make_targets --scan
   python -m parcel_vla.bsp.make_targets --max-error 0.5
+  python -m parcel_vla.bsp.make_targets --dataset lerobot/libero \
+    --max-error 0.1    (a Hub dataset in the LeRobot cache; its units)
 
---scan reports fit error and compression for several tolerances.
+--scan reports fit error and compression for --max-error x 0.5, 1, 2
+and 4.
 Otherwise writes targets_<dataset>_e<err>.npz next to this script with:
   targets (n_frames, chunk_size + 2 * degree, 1 + action_dim), indexed by
   the dataset global frame index; plus degree, chunk_size, max_error.
 """
 
 import argparse
+import json
 import time
 from pathlib import Path
 
@@ -20,7 +24,6 @@ from parcel_vla import paths
 from parcel_vla.bsp.bspline import (episode_targets, make_spline,
                                     segment_range)
 
-ROOT = paths.LOW
 HERE = Path(__file__).parent
 
 
@@ -28,7 +31,7 @@ def load_actions(dataset):
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    files = sorted((ROOT / dataset / "data").rglob("*.parquet"))
+    files = sorted((paths.dataset_root(dataset) / "data").rglob("*.parquet"))
     t = pa.concat_tables(
         [pq.read_table(f, columns=["index", "episode_index", "action"])
          for f in files])
@@ -78,9 +81,12 @@ def main():
 
     idx, ep, act = load_actions(args.dataset)
     assert (idx == np.arange(len(idx))).all(), "global index not dense"
+    info = paths.dataset_root(args.dataset) / "meta/info.json"
+    fps = json.loads(info.read_text())["fps"]
     print(f"{args.dataset}: {len(act)} frames, {len(np.unique(ep))} "
           f"episodes, action dim {act.shape[1]}")
-    errors = [0.25, 0.5, 1.0, 2.0] if args.scan else [args.max_error]
+    me = args.max_error
+    errors = [me / 2, me, 2 * me, 4 * me] if args.scan else [me]
     for me in errors:
         t0 = time.time()
         tg, errs, ratios = build(act, ep, args.degree, args.chunk, me)
@@ -90,15 +96,16 @@ def main():
         print(f"max_error {me}: fit error max {errs.max():.2f} "
               f"(median {np.median(errs):.2f}), frames per knot "
               f"{np.median(ratios):.1f}, segment span {np.median(span):.0f}"
-              f" frames ({np.median(span) / 30:.2f} s), {rows} rows, "
+              f" frames ({np.median(span) / fps:.2f} s), {rows} rows, "
               f"{time.time() - t0:.0f} s")
-        print("  replay error per joint (deg):",
+        print("  replay error per action dim (action units):",
               np.round(replay_error(act, ep, tg, args.degree), 2))
         if not args.scan:
-            out = HERE / f"targets_{args.dataset}_e{me}.npz"
+            tag = paths.dataset_tag(args.dataset)
+            out = HERE / f"targets_{tag}_e{me}.npz"
             np.savez_compressed(out, targets=tg, degree=args.degree,
                                 chunk_size=args.chunk, max_error=me,
-                                fps=30)
+                                fps=fps)
             print(f"saved {out}")
 
 

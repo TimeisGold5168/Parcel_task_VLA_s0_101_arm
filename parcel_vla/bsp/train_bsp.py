@@ -20,6 +20,14 @@ Parcel task (3 cameras, targets_parcel-sort-a_e0.5.npz):
   SmolVLA uses the processors of --init (task tokenizer, camera
   rename top/wrist/side -> camera1/2/3, see --rename). Diffusion with
   mixed camera sizes uses the per-camera resize of train_mixed.py.
+
+LIBERO (Hub dataset, targets of make_targets.py --dataset lerobot/libero):
+  python -m parcel_vla.bsp.train_bsp --policy smolvla \
+    --dataset lerobot/libero --init lerobot/smolvla_libero \
+    --targets parcel_vla/bsp/targets_lerobot_libero_e<err>.npz \
+    --rename '{"observation.images.image": "observation.images.camera1",
+               "observation.images.image2": "observation.images.camera2"}' \
+    --out outputs/train/smolvla_bsp_libero --steps 20000 --batch 12
 """
 
 import argparse
@@ -46,7 +54,6 @@ from parcel_vla.bsp.bspline import decode
 from parcel_vla.bsp.segment import predict_segment
 from parcel_vla.training.train_mixed import patch_diffusion
 
-ROOT = paths.LOW
 PARCEL_RENAME = {"observation.images.top": "observation.images.camera1",
                  "observation.images.wrist": "observation.images.camera2",
                  "observation.images.side": "observation.images.camera3"}
@@ -221,13 +228,19 @@ def main():
     ap.add_argument("--decay", type=int, default=None,
                     help="SmolVLA: LR decay steps (default: --init; a "
                     "short --init decay leaves the rest at the low LR)")
+    ap.add_argument("--expert-only", action="store_true",
+                    help="SmolVLA: train only the action expert (frozen "
+                    "VLM); a full-VLM --init does not fit in 6 GB")
+    ap.add_argument("--split", default=None,
+                    help="split file of make_skill3.py: train only on its "
+                    "train_episodes, so its held-out episodes stay out")
     args = ap.parse_args()
     logging.basicConfig(level=logging.WARNING)
     if args.smoke:
         args.steps, args.save_freq, args.log_freq = 20, 20, 5
     if args.targets is None:
-        args.targets = str(Path(__file__).parent
-                           / f"targets_{args.dataset}_e0.5.npz")
+        tag = paths.dataset_tag(args.dataset)
+        args.targets = str(Path(__file__).parent / f"targets_{tag}_e0.5.npz")
     args.rename = (json.loads(args.rename) if args.rename
                    else PARCEL_RENAME)
     args.init = resolve_init(args.init)
@@ -241,13 +254,16 @@ def main():
                 "rows": int(rows), "targets": Path(args.targets).name}
 
     meta = LeRobotDatasetMetadata(paths.dataset_id(args.dataset),
-                                  root=ROOT / args.dataset)
+                                  root=paths.dataset_root(args.dataset))
     cfg = build_config(args, rows, dim, meta)
     assert cfg.type == args.policy, f"--init is a {cfg.type} checkpoint"
     if args.warmup is not None:
         cfg.scheduler_warmup_steps = args.warmup
     if args.decay is not None:
         cfg.scheduler_decay_steps = args.decay
+    if args.expert_only and cfg.type == "smolvla":
+        cfg.train_expert_only = True
+        cfg.freeze_vision_encoder = True
     if cfg.type == "diffusion":
         patch_diffusion()  # no change when all cameras have one size
     fps = meta.fps
@@ -256,13 +272,20 @@ def main():
     if obs_idx is not None:
         delta = {k: [i / fps for i in obs_idx] for k in meta.features
                  if k.startswith("observation")}
+    episodes = None
+    if args.split:
+        split = json.loads(Path(args.split).read_text())
+        episodes = sorted(split["train_episodes"])
     ds = LeRobotDataset(paths.dataset_id(args.dataset),
-                        root=ROOT / args.dataset, delta_timestamps=delta)
+                        root=paths.dataset_root(args.dataset),
+                        episodes=episodes, delta_timestamps=delta)
     assert len(targets) == ds.meta.total_frames, "targets/dataset mismatch"
     data = BSplineTargets(ds, targets)
 
     stats = {k: dict(v) for k, v in meta.stats.items()}
-    stats["action"] = action_stats(targets)
+    used = (np.asarray(ds.hf_dataset["index"]) if episodes is not None
+            else slice(None))
+    stats["action"] = action_stats(targets[used])
     policy = get_policy_class(cfg.type)(config=cfg)
     warm_start(policy, args.init, rows)
     policy.to(cfg.device)

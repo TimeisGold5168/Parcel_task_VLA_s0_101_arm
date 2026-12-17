@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # SmolVLA-BSP version of a new-skill SmolVLA B model (offline only).
-#   bash parcel_vla/finetuning/queue_bsp_skill.sh [fb|fbs]
+#   bash parcel_vla/finetuning/queue_bsp_skill.sh [fb|fbs|all|sk3d]
 #   fb  (default): from smolvla_parcel_b_fb_15k/010000 on parcel-sort-b-fb
 #   fbs:           from smolvla_parcel_b_fbs_10k/last on parcel-sort-b-fbs
 #   all:           from $INIT_RUN/$INIT_CK (default
 #                  smolvla_parcel_b_all_20k/last) on parcel-sort-b-all
+#   sk3d:          from smolvla_parcel_b_sk3d_10k/last on
+#                  parcel-sort-b-sk3d (3 distinct skill texts); the
+#                  report is the language test of every checkpoint
 #   Choose with the 3-parcel heap test of both models on the robot.
 #   1. B-spline targets for the dataset (make_targets.py)
 #   2. smolvla_bsp_parcel_b_<skill>_30k, 30k steps, batch 12 (~10.3 h at
@@ -21,7 +24,7 @@
 #     nohup bash parcel_vla/finetuning/queue_bsp_skill.sh fb \
 #     > outputs/train/queue_bsp_fb.out 2>&1 &
 # A step that is done is skipped, so a second start continues the queue.
-# Checkpoints every 5k steps. Stop early (keeps them in place):
+# Checkpoints every 5k steps (sk3d: 4k). Stop early (keeps them in place):
 #   pkill -f queue_all.sh; pkill -f queue_bsp_skill; pkill -f train_bsp.py
 # A later start moves a stopped run to <run>_stopped_<date> first,
 # because train_bsp.py has no resume.
@@ -35,13 +38,19 @@ case "$SKILL" in
   fbs) INIT=$T/smolvla_parcel_b_fbs_10k/checkpoints/last ;;
   all) INIT=$T/${INIT_RUN:-smolvla_parcel_b_all_20k}
        INIT=$INIT/checkpoints/${INIT_CK:-last} ;;
-  *) echo "usage: $0 [fb|fbs|all]"; exit 1 ;;
+  sk3d) INIT=$T/smolvla_parcel_b_sk3d_10k/checkpoints/last ;;
+  *) echo "usage: $0 [fb|fbs|all|sk3d]"; exit 1 ;;
 esac
 INIT=$INIT/pretrained_model
+EXTRA=()
+# the language test needs the held-out episodes out of training
+[ "$SKILL" = sk3d ] && EXTRA=(--split "$(skill_split skill3d_split.json)")
 LOG=$T/queue_bsp_$SKILL.log
 DS=parcel-sort-b-$SKILL
 S=smolvla_bsp_parcel_b_${SKILL}_30k
 STEPS=30000
+SAVE=5000
+[ "$SKILL" = sk3d ] && SAVE=4000
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 note() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
@@ -75,7 +84,7 @@ for try in 1 2; do
   "$PY" -m parcel_vla.bsp.train_bsp --policy smolvla \
     --dataset "$DS" --init "$INIT" \
     --steps $STEPS --warmup 500 --decay $STEPS \
-    --batch 12 --workers 8 --save-freq 5000 \
+    --batch 12 --workers 8 --save-freq $SAVE "${EXTRA[@]}" \
     --out "$T/$S" > "$T/$S.log" 2>&1
   note "end $S (exit $?)"
   sleep 60
@@ -83,8 +92,19 @@ done
 [ -e "$T/$S/checkpoints/0$STEPS" ] || fail "$S failed"
 
 note "offline report"
-"$PY" -m parcel_vla.finetuning.pick_checkpoint \
-  --only "smolvla_bsp_b_$SKILL)" --out "$T/skill_report_bsp_$SKILL.md" \
-  > "$T/pick_bsp_$SKILL.log" 2>&1 || note "report failed"
+if [ "$SKILL" = sk3d ]; then
+  SPECS=()
+  for d in "$T/$S"/checkpoints/0[0-9]*; do
+    SPECS+=("$S:$(basename "$d")")
+  done
+  "$PY" -m parcel_vla.skill_texts.lang_test "${SPECS[@]}" \
+    --split "$(skill_split skill3d_split.json)" \
+    --out "$T/skill3d_lang_bsp.md" > "$T/lang_bsp_sk3d.log" 2>&1 \
+    || note "language test failed"
+else
+  "$PY" -m parcel_vla.finetuning.pick_checkpoint \
+    --only "smolvla_bsp_b_$SKILL)" --out "$T/skill_report_bsp_$SKILL.md" \
+    > "$T/pick_bsp_$SKILL.log" 2>&1 || note "report failed"
+fi
 
 note "queue end"
