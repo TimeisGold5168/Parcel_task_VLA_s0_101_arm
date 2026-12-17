@@ -200,11 +200,19 @@ motion to copy. On the robot, the model needed 3 tries and 38 s for
 one bag. Dataset B has 99 new demos, each with one smooth place of
 2-2.5 s and one grasp for each parcel type.
 
-### Phase 03: Model comparison, Diffusion Policy against SmolVLA
+### Phase 03: Model comparison and speed
 
-Both policies train on the same 99 demos and one task text. I compare
-their B-spline versions on the robot. One attempt is one parcel in a
-heap.
+Diffusion Policy and SmolVLA learn the same 99 demos and one task
+text. This phase has three parts: a faster execution layer for both
+models, the two models on the robot, and the plan time of each model.
+
+**1. Execution layer: B-spline playback.** The model output becomes a
+smooth curve, so the arm can move faster than the demos (see
+[B-spline Policy](#3-b-spline-policy-bsp-5)). Both models ran on the
+robot with this layer.
+
+**2. Robot comparison.** The B-spline versions of both models on the
+same heap levels. One attempt is one parcel in a heap.
 
 | Heap level | Diffusion-BSP B | SmolVLA-BSP B |
 |---|---|---|
@@ -227,11 +235,12 @@ No heap above 3 parcels was cleared with no help. The pushes move
 other parcels to the far edge, where only 14 of the 99 demos reach.
 This is how I found the far-edge problem (phase 04).
 
-Speed: a TensorRT FP16 export makes a Diffusion plan 4.8× faster on
-the robot (87 → 18 ms), and a C++ control loop holds each 20 ms tick
-within 0.4 ms. For SmolVLA, `torch.compile` cuts a denoising step from
-13.2 to 3.4 ms. Vision and language still take a fixed 94 ms in every
-plan. Details: [`results/inference_improvement/summary.md`](results/inference_improvement/summary.md).
+**3. Inference time.** The next plan must arrive before the current
+curve ends. Thus a faster plan allows a faster arm. A TensorRT FP16
+export makes a Diffusion plan 4.8× faster on the robot (87 → 18 ms),
+and a C++ control loop holds each 20 ms tick within 0.4 ms. For
+SmolVLA, `torch.compile` cuts a denoising step from 13.2 to 3.4 ms.
+Vision and language still take a fixed 94 ms in every plan. Details: [`results/inference_improvement/summary.md`](results/inference_improvement/summary.md).
 
 ### Phase 04: Fine-tuning, corrections one skill at a time
 
