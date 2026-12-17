@@ -777,7 +777,7 @@ Robot Learning," NeurIPS 2023 Datasets and Benchmarks,
 
 - GitHub: [@TimeisGold5168](https://github.com/TimeisGold5168)
 - Hugging Face: [@Low101](https://huggingface.co/Low101)
-- Portfolio: [timeisgold5168.github.io](https://timeisgold5168.github.io/)
+- Project page: [timeisgold5168.github.io](https://timeisgold5168.github.io/)
 
 ---
 
