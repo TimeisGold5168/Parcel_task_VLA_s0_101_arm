@@ -69,10 +69,18 @@ CAMERAS=$(parcel_cameras 848)
 REPO=${REPO:-$HF_USER/rollout_dagger_parcel_b}
 ROOT=$LEROBOT_HOME/$REPO
 RESUME=false
-[ -d "$ROOT/meta/episodes" ] && RESUME=true
 BEFORE=0
 [ -f "$ROOT/meta/info.json" ] && BEFORE=$("$PY" -c "import json, sys; \
 print(json.load(open(sys.argv[1]))['total_episodes'])" "$ROOT/meta/info.json")
+# resume only a dataset with saved episodes; a folder without them is
+# a stopped first session that recording cannot continue
+if [ "$BEFORE" -gt 0 ]; then
+  RESUME=true
+elif [ -e "$ROOT" ]; then
+  echo "$ROOT has no saved episodes (stopped first session?)."
+  echo "Move it away, then start again."
+  exit 1
+fi
 
 echo "DAgger $MODEL: $N corrections, tag=${TAG:-none}, resume=$RESUME"
 echo "dataset: $ROOT ($BEFORE episodes now)"
