@@ -212,22 +212,20 @@ smooth curve, so the arm can move faster than the demos (see
 robot with this layer.
 
 **2. Robot comparison.** The B-spline versions of both models on the
-same heap levels. One attempt is one parcel in a heap.
+same four heaps: the same day, the same layout, 1.5×, one run each.
 
-| Heap level | Diffusion-BSP B | SmolVLA-BSP B |
+| Heap | Diffusion-BSP B | SmolVLA-BSP B |
 |---|---|---|
-| Easy (2 parcels) | 2/2 | 2/2 |
-| Medium (3-4 parcels) | 20/30: 67 % (49-81) | 10/11: 91 % (62-98) |
-| Hard (5 or 8 parcels) | 11/13: 85 % (58-96) | 7/13: 54 % (29-77) |
-| **All** | **33/45: 73 % (59-84)** | **19/26: 73 % (54-86)** |
+| Easy, 2 parcels | 2/2 | 2/2 |
+| Medium, 4 overlapping parcels | 0/4 | 3/4 |
+| Hard, 5 parcels | 5/5 in 86 s (3 with no help) | 4/5 in 219 s |
+| Hard, 8 parcels | 6/8 | 3/8 |
+| **All** | **13/19** | **12/19** |
 
-*Parcels sorted / attempts, 95 % Wilson interval in brackets. Speed
-1.2-1.5×.*
+*Parcels sorted / parcels in the heap.*
 
-Both models sort about 3 of 4 parcels. The intervals overlap at every
-level, so these runs do not rank the two models. In one 5-parcel heap
-at 1.5×, Diffusion-BSP cleared 5/5 parcels in 86 s (3 with no help),
-and SmolVLA-BSP 4/5 in 219 s.
+Each model wins on different heaps. One run for each heap does not
+rank the two models.
 
 ![Diffusion-BSP flips the labelled orange box](figures/b_heap5_diffusion_bsp_flip.jpg)
 
@@ -305,8 +303,8 @@ See [Limits and Next Steps](#limits-and-next-steps).
 | Vision | trained end to end | pretrained, frozen |
 | Training on dataset B | 9.4 h | 27.4 h |
 | Plan time on the robot | 87 ms, **18 ms** with TensorRT | 258 ms, 148 ms compiled |
-| Parcels sorted, BSP at 1.2-1.5× | 33/45 (73 %) | 19/26 (73 %) |
-| 5-parcel heap, BSP at 1.5× (one run each) | 5/5 in 86 s (3 with no help) | 4/5 in 219 s |
+| 4 matched heaps, BSP at 1.5× (one run each) | 13/19 parcels | 12/19 parcels |
+| 5-parcel heap, BSP at 1.5× | 5/5 in 86 s (3 with no help) | 4/5 in 219 s |
 | Reads a task text | no | **yes**, with distinct texts |
 
 Diffusion-BSP plans fastest on the robot (18 ms with TensorRT). The

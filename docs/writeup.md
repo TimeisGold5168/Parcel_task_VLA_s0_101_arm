@@ -810,21 +810,25 @@ All four trained one after the other on the laptop GPU
   the `--init` checkpoint. Before the fix, the SmolVLA VLM was float32,
   not bf16.
 
-#### Robot results with intervals (dataset B, all levels)
+#### Robot results on matched heaps (dataset B)
 
-The B-spline versions on the robot, speed 1.2-1.5x. One attempt is one
-parcel in a heap. Source: `runs/results_bsp_parcel.csv`.
+The B-spline versions on the same four heaps: the same day, the same
+layout, 1.5x, one run each. Source: `runs/results_bsp_parcel.csv`.
 
-| Heap level | Diffusion-BSP B | SmolVLA-BSP B |
+| Heap | Diffusion-BSP B | SmolVLA-BSP B |
 |---|---|---|
-| Easy (2 parcels) | 2/2 | 2/2 |
-| Medium (3-4 parcels) | 20/30: 67 % (49-81) | 10/11: 91 % (62-98) |
-| Hard (5 or 8 parcels) | 11/13: 85 % (58-96) | 7/13: 54 % (29-77) |
-| All | 33/45: 73 % (59-84) | 19/26: 73 % (54-86) |
+| Easy, 2 parcels (Nov 10) | 2/2 | 2/2 |
+| Medium, 4 overlapping parcels (Nov 10) | 0/4 | 3/4 |
+| Hard, 5 parcels (Nov 11) | 5/5 in 86 s | 4/5 in 219 s |
+| Hard, 8 parcels (Nov 11) | 6/8 | 3/8 |
+| All | 13/19 | 12/19 |
 
-95 % Wilson intervals in brackets. The intervals overlap at every
-level, so these runs do not rank the two models. The sections below
-give the details of each level.
+Each model wins on different heaps. One run for each heap does not
+rank the two models. The other robot runs of these models are not
+matched: the 3-parcel reference heap ran at 1.25x (Diffusion-BSP) and
+1.2x (SmolVLA-BSP) on different days, and the Nov 16 Diffusion-BSP
+runs compare inference variants (baseline, TensorRT, C++ control).
+The sections below give the details of each heap.
 
 #### Robot results, easy level (dataset B)
 
