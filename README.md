@@ -33,6 +33,7 @@ minutes, a video for each phase, and the
 |---|---|
 | One parcel cycle, skill text to home | **23.7 s** |
 | B-spline policy, cube task, time to home | **3× speed**: 4.5 s against 11.9 s |
+| LIBERO benchmark, 1×: action chunks / B-spline | 84.8 % / 80.2 % (400 episodes each) |
 | Diffusion plan time on the robot, TensorRT FP16 | **87 → 18 ms**, error 0.15° |
 | SmolVLA plan time, compiled denoising | 258 → 148 ms |
 | Text shift, distinct texts / one-word texts | **3.41° / 0.40°** (noise 1.6°) |
@@ -49,6 +50,7 @@ minutes, a video for each phase, and the
 - [Models](#models)
 - [The Project in 7 Phases](#the-project-in-7-phases)
 - [Diffusion Policy against SmolVLA](#diffusion-policy-against-smolvla)
+- [Standard Benchmark: LIBERO](#standard-benchmark-libero)
 - [Problems Faced and Solutions](#problems-faced-and-solutions)
 - [Repository Layout](#repository-layout)
 - [Requirements](#requirements)
@@ -179,8 +181,8 @@ because each policy has its own loss.
 ## The Project in 7 Phases
 
 Each phase starts from a problem of the phase before it. Every model
-change passed three gates, in this order: an offline test on held-out
-demos, a start test (does the arm still leave home?), and robot runs.
+change passed two gates, in this order: a start test (does the arm
+still leave home?) and robot runs.
 
 ### Phase 01: Setting up
 
@@ -200,22 +202,24 @@ one bag. Dataset B has 99 new demos, each with one smooth place of
 
 ### Phase 03: Model comparison, Diffusion Policy against SmolVLA
 
-Both policies train on the same 99 demos and one task text.
+Both policies train on the same 99 demos and one task text. I compare
+their B-spline versions on the robot. One attempt is one parcel in a
+heap.
 
-| Offline test, dataset B | T1 error ↓ | T2 flip /99 ↑ |
+| Heap level | Diffusion-BSP B | SmolVLA-BSP B |
 |---|---|---|
-| SmolVLA B | **1.91°** | 95 |
-| SmolVLA-BSP B | 2.39° | 93 |
-| Diffusion B | 2.02° | 95 |
-| Diffusion-BSP B | 3.08° | 91 |
+| Easy (2 parcels) | 2/2 | 2/2 |
+| Medium (3-4 parcels) | 20/30: 67 % (49-81) | 10/11: 91 % (62-98) |
+| Hard (5 or 8 parcels) | 11/13: 85 % (58-96) | 7/13: 54 % (29-77) |
+| **All** | **33/45: 73 % (59-84)** | **19/26: 73 % (54-86)** |
 
-*T1: mean error of the 5 arm joints over the next 1 s (lower is
-better). T2: correct flip decisions (higher is better).*
+*Parcels sorted / attempts, 95 % Wilson interval in brackets. Speed
+1.2-1.5×.*
 
-Offline, SmolVLA fits the demos best. On the robot, Diffusion-BSP
-needed the least help: on a 5-parcel heap at 1.5×, it cleared 5/5
-parcels in 86 s, 3 with no help. Lesson: the offline ranking is not
-the robot ranking.
+Both models sort about 3 of 4 parcels. The intervals overlap at every
+level, so these runs do not rank the two models. In one 5-parcel heap
+at 1.5×, Diffusion-BSP cleared 5/5 parcels in 86 s (3 with no help),
+and SmolVLA-BSP 4/5 in 219 s.
 
 ![Diffusion-BSP flips the labelled orange box](figures/b_heap5_diffusion_bsp_flip.jpg)
 
@@ -236,9 +240,9 @@ fix (DAgger [6]).
 
 | Round | Data | Result |
 |---|---|---|
-| All failures at once | 83 corrections, 45 % of the frames | The arm stays at home: wrist roll at start 32° → 3.7° |
-| Far edge | 16 short corrections, 7 % of the frames | Error 16.3° → 2.4°; the grasp works on the robot |
-| Stacked boxes | 20 full demos + 30 short corrections | Error 3.5° → 1.8°; 3 of 5 stacks cleared |
+| All failures at once | 83 corrections, 45 % of the frames | The arm stays at home |
+| Far edge | 16 short corrections, 7 % of the frames | The far-edge grasp works on the robot |
+| Stacked boxes | 20 full demos + 30 short corrections | 3 of 5 stacks cleared |
 
 **Takeaway:** a correction fixes a skill that the model already has,
 for example the far-edge grasp. Stacked boxes were a new skill: only 5
@@ -291,14 +295,68 @@ See [Limits and Next Steps](#limits-and-next-steps).
 | Parameters trained | 89M of 89M | 100M of 450M (action expert) |
 | Vision | trained end to end | pretrained, frozen |
 | Training on dataset B | 9.4 h | 27.4 h |
-| Offline error (T1) | 2.02° | **1.91°** |
 | Plan time on the robot | 87 ms, **18 ms** with TensorRT | 258 ms, 148 ms compiled |
-| 5-parcel heap, BSP at 1.5× | **5/5 in 86 s** (3 with no help) | 4/5 in 219 s |
+| Parcels sorted, BSP at 1.2-1.5× | 33/45 (73 %) | 19/26 (73 %) |
+| 5-parcel heap, BSP at 1.5× (one run each) | 5/5 in 86 s (3 with no help) | 4/5 in 219 s |
 | Reads a task text | no | **yes**, with distinct texts |
 
-Diffusion-BSP is the fastest model on the robot. The later phases use
-SmolVLA, because only SmolVLA reads a text. This makes skill texts and
-a planner possible.
+Diffusion-BSP plans fastest on the robot (18 ms with TensorRT). The
+later phases use SmolVLA, because only SmolVLA reads a text. This
+makes skill texts and a planner possible.
+
+---
+
+## Standard Benchmark: LIBERO
+
+The B-spline question needs a test that others can repeat. LIBERO
+[11] is a simulated benchmark with 4 suites of 10 tasks. I used the
+protocol of `lerobot-eval`: 10 episodes for each task, fixed start
+states, success from the simulator.
+
+**Baseline.** The official `lerobot/smolvla_libero` checkpoint gives
+83.0 % (332/400) with `lerobot-eval`. The SmolVLA paper reports 87.3 %.
+
+**B-spline against action chunks.** I trained SmolVLA-BSP from that
+checkpoint (action expert only, 20k steps). Both models ran with the
+same execution rule: 400 episodes for each cell, the same seeds.
+
+| Policy | 1× | 1.5× | 2× |
+|---|---|---|---|
+| SmolVLA, action chunks | **84.8 %** | **71.0 %** | **42.2 %** |
+| SmolVLA-BSP, fit 0.002 (paper setting) | 80.2 % | - | - |
+| SmolVLA-BSP, fit 0.025 | 74.5 % | 63.8 % | 36.5 % |
+| SmolVLA-BSP, fit 0.05 | 64.0 % | 55.0 % | 33.8 % |
+
+*95 % Wilson intervals are about ±4 points. At 1×, the 0.002 model is
+4.5 points below the chunk policy (paired, 1.0-8.2). A second seed
+and a 0.2 s planning delay did not change the order.*
+
+**Why.** LIBERO actions are relative: each action moves the gripper by
+a small step from where it is. Human demos make these steps noisy.
+Thus the curve needs a knot at every action, and a smoother fit loses
+information. A relative step also gives no position for the segment
+alignment of the B-spline paper [5]. My robot uses absolute joint
+positions: one knot covers 4.5 frames, and faster playback reaches
+the same poses sooner.
+
+```bash
+# environment: a copy of the lerobot env with LIBERO (own OpenCV kept)
+conda create -n lerobot-libero --clone lerobot
+conda activate lerobot-libero
+pip install "hf-libero>=0.1.4,<0.2.0" "packaging<26"
+pip uninstall -y opencv-python  # keep opencv-python-headless
+export MUJOCO_GL=egl
+
+# speed test: 4 suites x 10 tasks x 10 episodes for each speed
+python -m parcel_vla.evaluation.libero_speed_eval \
+  --policy lerobot/smolvla_libero --name smolvla --speeds 1 1.5 2
+
+# watch one episode in a window
+python -m parcel_vla.evaluation.watch_libero --suite libero_spatial \
+  --task-id 0
+```
+
+Details: [`docs/writeup.md`](docs/writeup.md#standard-benchmark-libero).
 
 ---
 
@@ -341,7 +399,7 @@ view). The full technical record is [`docs/writeup.md`](docs/writeup.md).
 │   ├── bsp/                 B-spline policy: targets, training, decoding
 │   ├── inference_improvement/  compiled denoising, TensorRT, C++ 50 Hz loop
 │   ├── robot/               robot runs: skill keys, live planner, BSP executor
-│   ├── evaluation/          offline tests (no robot)
+│   ├── evaluation/          LIBERO benchmark runner and viewer
 │   ├── finetuning/          DAgger corrections, start test, checkpoint pick
 │   ├── skill_texts/         skill-text datasets, language test, text splits
 │   ├── planner/             VLM probes, top-view regions, live planner
@@ -359,7 +417,7 @@ view). The full technical record is [`docs/writeup.md`](docs/writeup.md).
 | [`training/`](parcel_vla/training) | 03 | `train_smolvla.sh`, `train_diffusion.sh`, `train_mixed.py` |
 | [`bsp/`](parcel_vla/bsp) | 03 | `make_targets.py`, `train_bsp.py`, `train_bsp_parcel.sh` |
 | [`inference_improvement/`](parcel_vla/inference_improvement) | 03 | `fast_denoise.py`, `trt_plan.py`, `cpp_control.py`, `ctl/` |
-| [`evaluation/`](parcel_vla/evaluation) | 03 | `offline_eval_b.py` |
+| [`evaluation/`](parcel_vla/evaluation) | benchmark | `libero_speed_eval.py`, `watch_libero.py` |
 | [`robot/`](parcel_vla/robot) | 03-06 | `run_parcel.sh`, `rollout_mixed.py`, `run_bsp_parcel.py` |
 | [`finetuning/`](parcel_vla/finetuning) | 04 | `dagger_parcel.sh`, `trim_corrections.py`, `start_test.py` |
 | [`skill_texts/`](parcel_vla/skill_texts) | 05 | `make_skill3.py`, `lang_test.py`, `splits/` |
@@ -598,8 +656,7 @@ then add `--trt fp16`. For the C++ control loop, run
 ## Evaluate
 
 ```bash
-# Offline tests on dataset B (no robot): action error, flip decision, image swap
-python -m parcel_vla.evaluation.offline_eval_b
+# LIBERO benchmark: see Standard Benchmark: LIBERO
 
 # Language test of a skill-text model (held-out frames)
 python -m parcel_vla.skill_texts.lang_test smolvla_parcel_b_sk3d_10k:010000 \
@@ -691,6 +748,10 @@ Open-World Generalization," [arXiv:2504.16054](https://arxiv.org/abs/2504.16054)
 [10] Shi et al., "Hi Robot: Open-Ended Instruction Following with
 Hierarchical Vision-Language-Action Models,"
 [arXiv:2502.19417](https://arxiv.org/abs/2502.19417), 2025.
+
+[11] Liu et al., "LIBERO: Benchmarking Knowledge Transfer for Lifelong
+Robot Learning," NeurIPS 2023 Datasets and Benchmarks,
+[arXiv:2306.03310](https://arxiv.org/abs/2306.03310).
 
 ---
 

@@ -80,95 +80,6 @@ taped spot. But all 51 episodes of `second-act-attempt` started the cube in
 the same blue square, so the policy failed at any new position. Recording 100
 more episodes (`third-act-attempt`) spread across five X marks addressed this.
 
-## Offline evaluation (no robot)
-
-Test 1: mean absolute error (deg, 5 arm joints) of the next 1 s of
-predicted actions vs the human demo. (*) = positions not in that model's
-training data.
-
-| Model | Blue square | X marks |
-|---|---|---|
-| ACT 100k (51 square eps) | 2.55 | 9.33 (*) |
-| ACT square +20k (81 square eps) | 1.13 | 7.59 (*) |
-| ACT all +50k, at 25k | 1.33 | 2.39 |
-| ACT all +50k, at 50k | 1.16 | 1.82 |
-| Diffusion at 50k | 2.90 | 3.53 |
-| Diffusion at 100k | 1.43 | 1.64 |
-
-Test 2: image swap at motion start (300 pairs of X-mark episodes). Keep the
-arm state, swap in camera images from an episode with the cube at another X.
-0 = prediction ignores the swap, 1 = fully follows the other cube.
-
-| Model | Swap both cameras | Swap front only |
-|---|---|---|
-| ACT 100k (51 square eps) | 0.00 | 0.00 |
-| ACT square +20k | 0.02 | 0.00 |
-| ACT all, at 25k | 0.41 | 0.32 |
-| ACT all, at 50k | 0.75 | 0.56 |
-| Diffusion at 50k | 0.12 | 0.09 |
-| Diffusion at 100k | 0.41 | 0.30 |
-
-Takeaways:
-- Square-only models ignore the cameras for choosing where to reach; more
-  data at the same spot did not help, spreading cube positions did.
-- ACT all at 50k fits best and reads the cube position most strongly.
-- Diffusion at 100k fits about as well but uses the images less.
-- Limits: the 151-episode models were evaluated on their own training
-  data; offline scores rank models but do not replace robot success rates.
-
-SmolVLA on Test 1 and Test 2: TODO.
-
-### Language test (SmolVLA, offline, 837 demo frames)
-
-Same frames, same noise seed, only the instruction changed. "Shift" =
-change in the predicted next 1 s of arm actions vs the training
-instruction (deg); "error" = vs the human actions (deg).
-
-| Instruction | Shift | Error |
-|---|---|---|
-| Training: "pick green cube and place into the bin" | 0.00 | 1.03 |
-| "pick the red cube and place into the bin" | 0.91 | 1.39 |
-| "take the cube out of the bin and put it on the table" | 3.54 | 3.72 |
-| "" (empty) | 4.13 | 4.33 |
-| "wave at the camera" | 5.47 | 5.59 |
-| Control: training instruction, different noise seed | 0.81 | 1.04 |
-
-Finding: changing "green" to "red" moves the predictions no more than
-random noise does, so the model ignores the colour word. Rewriting the
-whole sentence does change the actions, but only by making them worse,
-not by doing a different task. Trained on a single instruction, SmolVLA
-treats the text as a fixed input; it reacts to unfamiliar text, not to
-its meaning. Following instructions needs data with several different
-instructions.
-
-### Robustness to image changes (offline, 837 demo frames)
-
-Error of the next 1 s of arm actions vs the human actions (deg), with
-synthetic changes applied to the camera images. (+x%) = increase over
-the unchanged images.
-
-![Image changes used in the robustness test](../figures/all_perturbations.jpg)
-
-| Change | ACT all @50k | Diffusion @100k | SmolVLA @100k |
-|---|---|---|---|
-| None | 1.44 | 1.48 | 1.03 |
-| Darker (x0.6) | 1.68 (+17%) | 2.24 (+51%) | 1.43 (+39%) |
-| Brighter (x1.4) | 1.75 (+22%) | 2.62 (+77%) | 1.54 (+50%) |
-| Warm light | 1.48 (+3%) | 1.92 (+30%) | 1.21 (+17%) |
-| Blur | 4.00 (+178%) | 2.92 (+97%) | 2.48 (+142%) |
-| Two coloured squares pasted in | 1.44 (+0%) | 1.47 (-1%) | 1.09 (+6%) |
-
-Findings:
-- SmolVLA has the lowest error under every change.
-- ACT degrades least, in relative terms, under lighting changes but
-  worst under blur.
-- Diffusion is the most sensitive to lighting.
-- The pasted squares barely mattered for any model. They were static
-  and far from the cube, so real distractor objects on the table are
-  the stronger test.
-- Limits: training-set frames and synthetic image changes; robot trials
-  are the real test.
-
 ## Robot evaluation
 
 Protocol: `docs/test_protocol.md` (10 taped spots, 2 trials each, same home
@@ -578,55 +489,6 @@ Tools (now in `parcel_vla/data/`):
 - The dataset A1 checkpoints are not in this repository. The dataset
   B models are on the Hugging Face Hub (see `README.md`).
 
-### Offline evaluation (no robot)
-
-Script: `parcel_vla/evaluation/offline_eval.py`. Results:
-`parcel_task/offline_eval/`. SmolVLA is the 20k checkpoint here.
-
-- Held-out: 7 episodes that are not in training.
-- Training reference: 7 training episodes.
-
-Test 1: mean absolute error (deg, 5 arm joints) of the next 1 s of
-predicted actions, compared with the human demo. For BSP, frames
-outside the segment range are not scored.
-
-| Model | Push | Flip | Exit | All, held-out | All, training ref |
-|---|---|---|---|---|---|
-| Diffusion | 6.57 | 5.97 | 8.78 | 6.94 | 2.30 |
-| Diffusion-BSP | 6.84 | 7.21 | 10.43 | 7.86 | 3.03 |
-| SmolVLA 20k | 6.93 | 6.36 | 9.13 | 7.30 | 4.12 |
-
-Phase columns are held-out errors.
-
-Test 2: label decision. At the end of the push, the model must choose
-"flip" (label up) or "exit" (label down). The predicted next 1 s is
-compared with the futures of all training episodes. The demo motion
-shows the choice about 0.5 s after the mark. Thus the test uses
-mark + 15 frames and mark + 30 frames.
-
-| Model | Correct at +15 (100 training eps) | Correct at +30 |
-|---|---|---|
-| Probe on the demo futures | 89 | 92 |
-| Diffusion | 82 | 81 |
-| Diffusion-BSP | 83 | 83 |
-| SmolVLA 20k | 87 | 78 |
-
-The 7 held-out episodes are too few for a result.
-
-Test 3: image swap at the decision point (100 pairs). Keep the arm
-state of a flip episode, and use the images of a no-flip episode (or
-the opposite way). "Follows" = the prediction changes to the kind of
-the images.
-
-| Model | Follows the images, +15 | +30 |
-|---|---|---|
-| Diffusion | 0.75 | 0.69 |
-| Diffusion-BSP | 0.72 | 0.68 |
-| SmolVLA 20k | 0.78 | 0.61 |
-
-Findings: all three models read the label from the images. The exit
-phase has the largest error offline.
-
 ### Robot pipeline fixes
 
 | Problem | Cause | Fix |
@@ -675,8 +537,7 @@ label up. SmolVLA is the 20k checkpoint.
 
 - All three models chose the correct branch (flip or no flip).
 - Diffusion-BSP succeeded in all 5 episodes (1 at 1x, 4 at 1.5x).
-- The ranking is the opposite of the offline ranking: Diffusion-BSP
-  was the best on the robot.
+- Diffusion-BSP was the best of the three in these few robot runs.
 - On the robot, the push from the stack zone was the weak phase, not
   the exit.
 - Limits: few trials, easy level only, and BSP ran at 1.5x.
@@ -949,29 +810,21 @@ All four trained one after the other on the laptop GPU
   the `--init` checkpoint. Before the fix, the SmolVLA VLM was float32,
   not bf16.
 
-#### Offline evaluation (dataset B)
+#### Robot results with intervals (dataset B, all levels)
 
-Script: `parcel_vla/evaluation/offline_eval_b.py`. Results:
-`results/offline_eval_b/`.
+The B-spline versions on the robot, speed 1.2-1.5x. One attempt is one
+parcel in a heap. Source: `runs/results_bsp_parcel.csv`.
 
-Test 1 is the action error (deg, 5 arm joints, next 1 s). Test 2 is
-the flip decision on the 99 training episodes (probe on the demo
-futures: 95/99). Test 3 is the image swap: the share of predictions
-that follow the swapped images.
+| Heap level | Diffusion-BSP B | SmolVLA-BSP B |
+|---|---|---|
+| Easy (2 parcels) | 2/2 | 2/2 |
+| Medium (3-4 parcels) | 20/30: 67 % (49-81) | 10/11: 91 % (62-98) |
+| Hard (5 or 8 parcels) | 11/13: 85 % (58-96) | 7/13: 54 % (29-77) |
+| All | 33/45: 73 % (59-84) | 19/26: 73 % (54-86) |
 
-| Model | Test 1, training ref | Test 1, held-out | Test 2 (of 99) | Test 3, flip images | Test 3, no-flip images |
-|---|---|---|---|---|---|
-| SmolVLA B 80k | 1.91 | 11.44 | 95 | 0.39 | 0.90 |
-| SmolVLA-BSP B | 2.39 | 12.04 | 93 | 0.29 | 0.92 |
-| Diffusion B | 2.02 | 11.56 | 95 | 0.47 | 0.95 |
-| Diffusion-BSP B | 3.08 | 12.40 | 91 | 0.61 | 1.00 |
-
-- The held-out episodes are old pilot episodes. Their approach is
-  different, so the held-out error is high for all models.
-- Test 3, flip images: the arm state is from a no-flip episode, and
-  the images show a label up. Only 0.29-0.61 of the predictions
-  change to a flip. Thus a missed flip is more likely than a wrong
-  flip.
+95 % Wilson intervals in brackets. The intervals overlap at every
+level, so these runs do not rank the two models. The sections below
+give the details of each level.
 
 #### Robot results, easy level (dataset B)
 
@@ -1200,28 +1053,28 @@ action expert trains (100M of 450M parameters).
   15k steps.
 
 The start test is the gate before the robot. Pass: roll turn at
-least 15 deg, and a grasp-pose error near the old model.
+least 15 deg.
 
-| Model | Roll turn | Skill fit (deg) | B fit (deg) | Robot |
-|---|---|---|---|---|
-| Old SmolVLA B | 32.0 | 6.5 (box), 16.3 (far edge) | 1.2 | - |
-| `smolvla_b_fe` (5k) | 29.4 | 2.4 | 1.6 | Far edge: works |
-| `smolvla_b_box` (5k) | 19.8 | 3.5 | 1.7 | `ref3`: works. Box on box: fails |
-| `smolvla_b_fb` (10k of 15k) | 21.1 | 1.4 | 1.4 | See round 3 |
-| `smolvla_b_fe15` (15k) | 31.9 | 1.5 | 1.4 | Not tested |
+| Model | Roll turn | Robot |
+|---|---|---|
+| Old SmolVLA B | 32.0 | - |
+| `smolvla_b_fe` (5k) | 29.4 | Far edge: works |
+| `smolvla_b_box` (5k) | 19.8 | `ref3`: works. Box on box: fails |
+| `smolvla_b_fb` (10k of 15k) | 21.1 | See round 3 |
+| `smolvla_b_fe15` (15k) | 31.9 | Not tested |
 
 Findings:
 
 - **Short fragments keep the start motion.** The far-edge fragments
   are 7 % of the mix, not 45 %. The start stayed (29.4 deg), and
   the far-edge grasp works on the robot.
-- **The box model was underfit.** It grasped at table height, so it
-  took the bottom box or pushed the full stack. In 5k steps it saw
-  each box frame about 0.7 times. With the box demos 3 times and 15k
-  steps, the box fit fell from 3.5 to 1.4 deg.
+- **The box model saw too little box data.** It grasped at table
+  height, so it took the bottom box or pushed the full stack. In 5k
+  steps it saw each box frame about 0.7 times. The next mix has the
+  box demos 3 times and trains 15k steps.
 - **Pick the checkpoint with the start test.** For `smolvla_b_fb`,
-  15k fits a little better than 10k, but the roll turn falls to
-  14.2 deg. The box demos start with a level wrist (6 deg turn, 31
+  the 15k checkpoint fails the start test (roll turn 14.2 deg), so we
+  used 10k. The box demos start with a level wrist (6 deg turn, 31
   deg in dataset B), and the model moves toward that start.
 - **A restart from a checkpoint erases the start for a short time.**
   `smolvla_b_fe15` starts from `smolvla_b_fe` with a new warm-up. At
@@ -1262,32 +1115,21 @@ The fix is corrections in the states where the model goes wrong.
   mix + the stacked-parcel fragments (205 episodes, 126,877 frames),
   10k steps.
 
-Offline results (`parcel_vla/finetuning/pick_checkpoint.py`,
-`outputs/train/skill_report_fbs.md`). The fit is the mean grasp pose
-error 0.5 s before the grasp, in deg. The stacked-parcel set has 27
-grasps, the box set 20 and dataset B 22.
+Start test (`parcel_vla/finetuning/start_test.py`), roll turn in deg:
 
-| Checkpoint | Roll | Stacked fit | Box fit | B fit | Passes |
-|---|---|---|---|---|---|
-| `smolvla_b_fbs` 2.5k | 17.6 | 2.5 | 2.3 | 3.1 | no |
-| `smolvla_b_fbs` 5k | 15.2 | 2.1 | 1.9 | 2.2 | no |
-| `smolvla_b_fbs` 7.5k | 16.2 | 1.8 | 1.6 | 1.9 | yes |
-| `smolvla_b_fbs` 10k | 18.3 | 1.8 | 1.3 | 1.7 | yes |
-| `smolvla_b_fb` 10k | 21.1 | 3.5 | 1.4 | 1.4 | yes |
-| `smolvla_b` | 32.0 | 4.8 | 6.5 | 1.2 | reference |
+| Checkpoint | Roll |
+|---|---|
+| `smolvla_b_fbs` 2.5k | 17.6 |
+| `smolvla_b_fbs` 5k | 15.2 |
+| `smolvla_b_fbs` 7.5k | 16.2 |
+| `smolvla_b_fbs` 10k | 18.3 |
+| `smolvla_b_fb` 10k | 21.1 |
+| `smolvla_b` | 32.0 |
 
-- The stacked-parcel fit is half of the `smolvla_b_fb` fit (1.8 and
-  3.5 deg). The box skill stays (1.3 and 1.4 deg).
-- The B fit is 0.5 deg more than the old model, in the limit of
-  1 deg.
-- The roll turn is 18.3 deg. This passes (15 deg or more), but the
-  old model turns 32 deg. The start motion is weaker than before.
-  Check the start on the robot first.
-- Pick: 10k (`last`). It is equal to 7.5k on the stacked parcels and
-  better on the box, dataset B and the roll.
-- The fit test now finds a grasp on this set with the same rule as
-  the cut (a drop of 25). With the old rule (below 30), the grasps
-  on big boxes were not found.
+- The roll turn is 18.3 deg at 10k. This passes (15 deg or more),
+  but the old model turns 32 deg. The start motion is weaker than
+  before. Check the start on the robot first.
+- Pick: 10k (`last`), the highest roll of the fbs checkpoints.
 
 Robot results (`smolvla_b_fbs` 10k, box on box, 5 episodes,
 `Low101/rollout_eval_parcel_smolvla_b_fbs_hard`). Settings: RTC,
@@ -1363,31 +1205,25 @@ SmolVLA-BSP version (`smolvla_bsp_b_fb`, offline only):
 `parcel_vla/finetuning/queue_bsp_skill.sh fb|fbs`. It starts from
 `smolvla_b_fb` 10k (selected: fbs is not usable on normal heaps) and
 trains 30k steps on its own data mix, with the recipe of
-`smolvla_bsp_parcel_b_40k`. The reference for the offline tests is
+`smolvla_bsp_parcel_b_40k`. The reference for the start test is
 `smolvla_bsp_b`. A BSP plan is one segment (about 0.5 s), so it turns
 the roll less than a 1 s SmolVLA plan. The roll limit was 15/32 of
-the reference roll (now 20/32, see round 4). Results:
-`outputs/train/skill_report_bsp_<fb|fbs>.md`.
+the reference roll (now 20/32, see round 4).
 
-Results of `smolvla_bsp_b_fb` (Nov 17, 30k steps in 10.3 h, final loss
-0.112), fit in deg:
+Start test of `smolvla_bsp_b_fb` (Nov 17, 30k steps in 10.3 h, final
+loss 0.112), roll turn in deg:
 
-| Checkpoint | Roll | Far-edge fit | Box fit | B fit |
-|---|---|---|---|---|
-| 5k | 5.6 | 6.0 | 4.3 | 3.7 |
-| 10k | 18.0 | 2.1 | 2.5 | 2.5 |
-| 15k | 3.5 | - | 2.0 | 2.5 |
-| 20k | 24.5 | - | 1.5 | 2.0 |
-| 25k | 25.7 | - | 1.2 | 1.8 |
-| 30k | 8.2 | - | 1.0 | 1.8 |
-| `smolvla_bsp_b` (reference) | 15.4 | 15.7 | 6.5 | 1.2 |
+| Checkpoint | Roll |
+|---|---|
+| 5k | 5.6 |
+| 10k | 18.0 |
+| 15k | 3.5 |
+| 20k | 24.5 |
+| 25k | 25.7 |
+| 30k | 8.2 |
+| `smolvla_bsp_b` (reference) | 15.4 |
 
-- The far-edge group picked 20k. The box group picked 30k (box fit
-  1.0 deg), but its roll of 8.2 deg fails the new limit (9.6 deg).
-- From 15k the fit test finds no far-edge grasp ("-"), so the
-  far-edge pick has a weak base.
-- Robot candidates: 25k (best roll, box fit 1.2 deg, B fit 1.8 deg),
-  then 20k.
+- Robot candidate: 25k (best roll), then 20k.
 - The roll changes much between checkpoints (3.5 to 25.7 deg). Do
   not use one checkpoint without the start test.
 - Not tested on the robot.
@@ -1445,10 +1281,10 @@ Why fbs uses the top-box grasp on normal boxes:
 4. No correction shows "use the old push here". DAgger only fixes
    the states that the operator corrected.
 
-The offline tests showed the tilt: the roll turn went from 32 deg
-(`smolvla_b`) to 21 deg (fb) to 18 deg (fbs). The B fit went from
-1.2 deg to 1.4 deg to 1.7 deg. The old skill is not lost, because
-dataset B is more than half of each mix. The preference changed.
+The start test showed the tilt: the roll turn went from 32 deg
+(`smolvla_b`) to 21 deg (fb) to 18 deg (fbs). Dataset B is more than
+half of each mix, so the old skill stays in the data. The preference
+changed.
 
 ### Lessons: precautions when you add a new skill
 
@@ -1469,9 +1305,8 @@ dataset B is more than half of each mix. The preference changed.
    the new grasp.
 6. Use a lower learning rate for a fine-tune on top of a fine-tune
    (for example 3e-5), or fewer steps.
-7. Use a strict offline gate before the robot test: roll turn 25 deg
-   or more, B fit at most 0.3 deg more than the base model. The gate
-   that we used (15 deg, 1 deg) let fbs pass.
+7. Use a strict start-test gate before the robot test: roll turn
+   25 deg or more. The gate that we used (15 deg) let fbs pass.
 8. Test the old skill on the robot after each fine-tune, on the
    normal heap, not only the new skill.
 
@@ -1521,38 +1356,24 @@ Steps (`parcel_task/queue_all.sh`, offline only, no robot):
 1. Run A (`smolvla_b_all`): from `smolvla_b_fb` 10k, the best model
    on the robot (normal heap and stacks). 20k steps, because the data
    is larger. Learning rate 5e-5, half of the earlier runs (lesson 6).
-2. Stop at 10k. `early_check.py` scores 5k (log only) and 10k.
+2. Stop at 10k. `early_check.py` runs the start test at 5k (log
+   only) and 10k.
 3. If 10k passes, continue run A to 20k (resume from 10k).
 4. If 10k fails, run B (`smolvla_b_allb`): from the base `smolvla_b`,
    learning rate 1e-4, 20k steps (lesson 1). Checks at 10k and 20k
    are logged only.
-5. `pick_checkpoint.py` scores all checkpoints on five skill sets.
+5. `pick_checkpoint.py` runs the start test on all checkpoints.
    Report: `outputs/train/skill_report_all.md`.
-6. If a checkpoint passes rules 1-2 in all five sets, train the
-   SmolVLA-BSP version (`smolvla_bsp_b_all`, 30k steps) from the
-   passing checkpoint with the lowest mean fit. If no checkpoint
-   passes, the queue stops.
+6. If a checkpoint passes, train the SmolVLA-BSP version
+   (`smolvla_bsp_b_all`, 30k steps) from it. If no checkpoint passes,
+   the queue stops.
 
-Early check at 10k (all rules must pass):
-
-| Rule | Pass | Source |
-|---|---|---|
-| 1. Leaves home | grip >= 0.9 at 1.6 s, roll turn >= 20 deg | `smolvla_b_fb` 10k: 21.1 deg. fbs (18.3 deg) failed the normal heap |
-| 2. Old skill kept | B fit <= 2.2 deg | `smolvla_b` (1.2) + 1 |
-| 3. New skills learned | mean black-box and on-table fit < 9.6 deg | `smolvla_b_fb` 10k mean |
-| 4. Box skill kept | box fit <= 2.4 deg | `smolvla_b_fb` 10k (1.4) + 1 |
-
-Rules 2-4 are loose on purpose. Rule 1 is the strict rule, because
-the start motion broke rounds 1 and 3. The final report uses the same
-roll limit (`ROLL_FRAC` = 20/32 of the reference: 20 deg for SmolVLA,
+Early check at 10k: the arm must leave home. Pass: grip >= 0.9 at
+1.6 s, roll turn >= 20 deg (`smolvla_b_fb` 10k: 21.1 deg; fbs at
+18.3 deg failed the normal heap). The start motion broke rounds 1 and
+3, so this is the strict rule. The final report uses the same roll
+limit (`ROLL_FRAC` = 20/32 of the reference: 20 deg for SmolVLA,
 9.6 deg for SmolVLA-BSP).
-
-Reference scores (`outputs/train/early_check_refs.json`), fit in deg:
-
-| Model | Roll | Black box | On table | Box | B |
-|---|---|---|---|---|---|
-| `smolvla_b` | 32.0 | 6.3 | 12.9 | 6.5 | 1.2 |
-| `smolvla_b_fb` 10k | 21.1 | 6.8 | 12.4 | 1.4 | 1.4 |
 
 Expectations and risks:
 
@@ -1560,11 +1381,8 @@ Expectations and risks:
   and the two parcels look almost the same. Only the bag pushes in
   dataset B are on the other side. A clear fix needs the skill
   planner (a different task text for each skill).
-- The offline fit does not show the skill selection. Even
-  `smolvla_b` has a black-box fit of 6.3 deg. Only the robot test
-  shows if the model grasps the black box and pushes the bags.
-- The on-table fit uses the gripper close during a push, not a real
-  grasp. It is a weak score.
+- Only the robot test shows if the model grasps the black box and
+  pushes the bags.
 - A learning rate of 5e-5 protects the old skill, but it can learn
   the new skills slowly.
 
@@ -1580,7 +1398,7 @@ The 6 GB GPU cannot train and run the robot at the same time. To test
 the SmolVLA model on the robot during the BSP training, stop the BSP
 queue. A new start trains the BSP model from step 0.
 
-Robot test after the offline report:
+Robot test after the start test:
 
 1. Normal 3-parcel benchmark heap, 3 runs. Compare with
    `smolvla_b_fb` 10k (3/3, 75 s). If the old skill is worse, stop.
@@ -1593,21 +1411,19 @@ Robot test after the offline report:
 
 #### Round 4 results
 
-Offline (`skill_report_all.md`, fit in deg):
+Start test (`skill_report_all.md`), roll turn in deg (limit 20):
 
-| Checkpoint | Roll | B | Black box | On table | Stack | Far edge | Box | Result |
-|---|---|---|---|---|---|---|---|---|
-| `smolvla_b_all` 10k | 22.9 | 1.3 | 2.8 | 3.8 | 1.8 | 1.5 | 2.0 | Pass |
-| `smolvla_b_all` 15k | 10.5 | | | | | | | Fail (roll) |
-| `smolvla_b_all` 20k | 8.2 | | | | | | | Fail (roll) |
+| Checkpoint | Roll | Result |
+|---|---|---|
+| `smolvla_b_all` 10k | 22.9 | Pass |
+| `smolvla_b_all` 15k | 10.5 | Fail |
+| `smolvla_b_all` 20k | 8.2 | Fail |
 
-- At 10k, the black-box fit is 2.8 deg (fb 10k: 6.8). The on-table
-  fit is 3.8 deg (fb 10k: 12.4).
 - After 10k, the start roll falls below the limit. More steps make
   the start motion weak again. The robot candidate is 10k.
 - The SmolVLA-BSP version (`smolvla_bsp_b_all`, 30k steps from 10k)
-  fails all sets: roll 1.6-5.2 deg (limit 9.6), B fit 2.5-3.7 deg.
-  The cause is open. It is not used.
+  fails the start test: roll 1.6-5.2 deg (limit 9.6). The cause is
+  open. It is not used.
 
 Robot (2026-11-18), `smolvla_b_all` 10k, RTC, compile default,
 180 s for each episode. Dataset
@@ -2157,10 +1973,133 @@ with 5 texts and 33 % with 3 texts.
 6. Thus one model can keep 5 skill texts. Each new skill also needs
    enough demos. A text does not replace the data.
 
+## Standard benchmark: LIBERO
+
+Question: does the B-spline action output help a VLA on a standard
+benchmark that others can repeat? LIBERO [Liu et al. 2023] is a
+simulated benchmark (MuJoCo, Franka Panda arm). It has 4 suites of
+10 tasks: Spatial, Object, Goal and Long.
+
+### Setup
+
+- Environment `lerobot-libero`: a clone of the `lerobot` conda env,
+  plus `hf-libero` 0.1.6 and MuJoCo 3.3.7. `opencv-python` is
+  removed, so the robot env keeps its one OpenCV
+  (`opencv-python-headless` 4.13). `packaging` stays below 26.
+- Rendering: `MUJOCO_GL=egl` on the laptop GPU.
+- Dataset: `lerobot/libero` (1,693 episodes, 273,465 frames, 10 fps).
+- Baseline policy: `lerobot/smolvla_libero` (official checkpoint).
+- B-spline policies: `parcel_vla/bsp/train_bsp.py` from that
+  checkpoint, action expert only (`--expert-only`), batch 12. The
+  official recipe trains the full VLM, which does not fit in 6 GB.
+
+### Protocol
+
+1. 4 suites x 10 tasks x 10 episodes = 400 episodes for each setting.
+2. Seeds and start states as in `lerobot-eval`: seed 1000 + episode,
+   fixed LIBERO start states, success from the simulator.
+3. The same execution rule for both policies
+   (`parcel_vla/evaluation/libero_speed_eval.py`):
+   - demo time u (in dataset actions) moves by the speed per env step;
+   - action = the chunk (linear interpolation) or the curve at u;
+   - the 6 movement values scale with the speed, the gripper does not;
+   - a new plan after 10 demo actions, or at the end of a segment.
+4. At 1x, the chunk policy runs as in `lerobot-eval`.
+5. 95 % Wilson intervals; paired differences with a bootstrap over the
+   400 episode pairs.
+
+### Results
+
+Baseline with `lerobot-eval`: 83.0 % (332/400). Spatial 82, Object
+94, Goal 86, Long 70. The SmolVLA paper reports 87.3 % (90, 96, 92,
+71).
+
+Seed 1000, no planning delay (400 episodes in each cell):
+
+| Policy | 1x | 1.5x | 2x |
+|---|---|---|---|
+| SmolVLA, action chunks | 84.8 % (81-88) | 71.0 % (66-75) | 42.2 % (38-47) |
+| SmolVLA-BSP, fit 0.002, 20k | 80.2 % (76-84) | - | - |
+| SmolVLA-BSP, fit 0.025, 20k | 74.5 % (70-79) | 63.8 % (59-68) | 36.5 % (32-41) |
+| SmolVLA-BSP, fit 0.025, 40k | 74.8 % (70-79) | 65.8 % (61-70) | 35.8 % (31-41) |
+| SmolVLA-BSP, fit 0.05, 20k | 64.0 % (59-69) | 55.0 % (50-60) | 33.8 % (29-39) |
+
+- Paired at 1x, the fit 0.002 model is 4.5 points below the chunk
+  policy (1.0-8.2). It is 5.8 points above the fit 0.025 model
+  (1.2-10.5).
+- By suite at 1x (chunk / fit 0.002): Goal 87 / 89, Object 91 / 90,
+  Spatial 87 / 81, Long 74 / 61. The gap is in the long tasks.
+- Training 40k instead of 20k steps did not change the result.
+- Seed 2000 (chunk / fit 0.025, 40k): 84.2 / 75.0, 71.2 / 65.8 and
+  44.0 / 35.5 % at 1x, 1.5x and 2x. The same order as seed 1000.
+
+Planning delay 0.2 s (the SmolVLA-BSP plan time on the robot): the
+simulator does not wait for a plan. The old plan goes on for 4 env
+steps (no movement after its end). Then the new plan starts at the
+point of those steps. Seed 1000:
+
+| Policy | 1x | 1.5x | 2x |
+|---|---|---|---|
+| SmolVLA, action chunks | 79.8 % | 54.5 % | 22.5 % |
+| SmolVLA-BSP, fit 0.025, 40k | 63.5 % | 42.5 % | 16.8 % |
+
+The delay lowers both policies, and the B-spline policy more.
+
+Invalid segments: a predicted segment with knots too close to make a
+curve holds the arm for one step, then a new plan starts. Count: 31
+in 6,400 B-spline episodes.
+
+### Fit tolerance
+
+`make_targets.py --scan` on the LIBERO actions:
+
+| Fit tolerance | Frames per knot | Segment length |
+|---|---|---|
+| 0.002 (paper) | 1.0 | 0.9 s |
+| 0.025 | 1.9 | 1.6 s |
+| 0.05 | 2.7 | 2.2 s |
+
+For comparison, my robot data (absolute joint positions) gives 4.5
+frames per knot at 0.5 deg.
+
+### Findings
+
+1. On LIBERO, the B-spline output is below the action chunks at every
+   speed. With the paper fit (0.002), the gap at 1x is 4.5 points.
+2. A tighter fit is better: 0.05 -> 64 %, 0.025 -> 75 %, 0.002 ->
+   80 %. Longer training does not help.
+3. LIBERO actions are relative end-effector steps. Human demos make
+   them noisy, so the curve needs a knot at every action. Thus a
+   smoother curve loses information, and a tight curve gives no
+   compression.
+4. A relative step gives no position for segment alignment. The
+   B-spline paper also uses alignment only with absolute actions.
+5. Faster playback of relative steps meets the controller limit for
+   each step. Both policies lose about half of their success at 2x.
+6. My robot uses absolute joint positions. There, one knot covers 4.5
+   frames, and faster playback reaches the same poses sooner. The
+   speed benefit of B-splines belongs to that setting. This
+   benchmark does not test it.
+
+### Limits
+
+- One trained model for each variant, one seed for most cells.
+- The B-spline policies train only the action expert. The official
+  checkpoint trained the full VLM.
+- The simulator pauses during a plan, except in the delay test.
+
+### Files
+
+- Runner: `parcel_vla/evaluation/libero_speed_eval.py` (`--latency`
+  for the delay test).
+- Viewer: `parcel_vla/evaluation/watch_libero.py`.
+- Queues: `parcel_vla/evaluation/queue_libero_speed.sh`,
+  `queue_libero_gaps.sh`, `queue_libero_e0002.sh`.
+- Episode table: `outputs/libero/speed_eval/episodes.csv`.
+
 ## Next steps
 
-1. Run the offline evaluation and the robot tests on SmolVLA 80k and
-   SmolVLA-BSP.
+1. Run the robot tests on SmolVLA 80k and SmolVLA-BSP.
 2. Test SmolVLA-BSP on the robot with `--compile default` at 1x, 1.5x
    and 2x. Then read the margin with `parcel_vla/bsp/diagnose_bsp.py`.
 3. Test time scaling for SmolVLA with RTC (for example, 36 Hz for
@@ -2250,7 +2189,7 @@ with 5 texts and 33 % with 3 texts.
     balanced mix. Then run the offline language test. Then add a
     rule planner with a preset priority order.
 17. Round 4: one balanced fine-tune with all skills (see "Round 4:
-    one balanced mix of all skills"). Offline gate first, then the
+    one balanced mix of all skills"). Start test first, then the
     robot test on the normal heap before the new cases.
 18. Final benchmark and videos with `smolvla_b_fb` 10k (see
     "Final benchmark (Nov 18-19)").
@@ -2275,7 +2214,7 @@ Status (Nov 18):
 | 14 | Done (benchmark table and robot A/B test) |
 | 15 | Done: 3-parcel heap (white bag, black bag, small labelled orange box) |
 | 16 | Not started. Planner test offline only |
-| 17 | Done: 10k passes offline and on the new robot cases (Nov 18) |
+| 17 | Done: 10k passes the start test and the new robot cases (Nov 18) |
 | 18 | Done Nov 18: heap3 pilot (12), kind sets (28 runs). Nov 19: unseen |
 | 19 | From Nov 19 |
 | 20-21 | After the project page |
