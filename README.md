@@ -163,6 +163,15 @@ no new training. Each new curve starts at the point nearest to the
 last command, with a short blend. Details:
 [`parcel_vla/bsp/README.md`](parcel_vla/bsp/README.md).
 
+**What it is for.** A B-spline policy starts from a policy that is
+already trained (column "Init" below). It learns to give the same
+motions as curves. Thus it is an execution layer: it makes the motion
+smooth and lets me set the speed. It does not teach the task. The
+demos and the decisions stay the same, so if the base policy fails a
+task, its B-spline version fails it too. On LIBERO, the B-spline
+version was 4.5 points below its base policy at 1× (see
+[Standard Benchmark: LIBERO](#standard-benchmark-libero)).
+
 | Run | Init | Steps | Batch | Time | Loss |
 |---|---|---|---|---|---|
 | `diffusion_parcel_b_80k` | scratch | 80k | 16 | 9.4 h | 0.005 |

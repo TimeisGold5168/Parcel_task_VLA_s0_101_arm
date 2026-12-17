@@ -242,6 +242,12 @@ Reference: B-spline Policy, https://b-spline-policy.github.io/.
 
 ### What we built
 
+- Purpose: an execution layer on top of a trained policy. The BSP
+  version starts from the trained baseline and learns the same
+  motions as curves. It gives smooth motion and a speed setting. It
+  does not teach the task: if the baseline fails a task, the BSP
+  version fails it too (LIBERO: 80.2 % against 84.8 % at 1x, see
+  "Standard benchmark: LIBERO").
 - ACT-BSP and Diffusion-BSP: the same models, but each prediction is
   one B-spline segment. A segment is 16 knot times and 16 control
   points for the 6 joints. Both models start from the trained
